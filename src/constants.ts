@@ -75,3 +75,9 @@ export const PERK_IDS = ["walk", "fish", "mutation", "payout", "offline", "auto"
 export const MARKET_PERIOD_MS = 30 * 1000;
 export const MARKET_MIN = 0.5;
 export const MARKET_MAX = 1.5;
+
+// In-game leaderboards (leaderboard.ts): rows per board, how often a room sends them, and how long
+// one database read is reused.
+export const LEADERBOARD_ROWS = 10;
+export const LEADERBOARD_REFRESH_MS = 10_000;
+export const LEADERBOARD_CACHE_MS = 5_000;

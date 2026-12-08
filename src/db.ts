@@ -5,7 +5,7 @@ import { MongoClient, type Collection } from "mongodb";
 // unreachable URI must degrade to "no persistence" rather than crash the room.
 
 // The persisted client state (what `saveProgress` carries, see sanitize.ts). For a signed-in
-// player this document wins over the client's local copy.
+// player this document is the only save: the client keeps nothing.
 export interface PlayerDoc {
   _id: string; // Bloxity user id -- see WorldRoom.ts (guests are never saved)
   username?: string; // display name as of the last save
@@ -16,6 +16,7 @@ export interface PlayerDoc {
   rebirths?: number;
   autoRebirth?: boolean;
   index?: string[]; // discoveries, "item|mutation" (client fishing/save.js)
+  discoveries?: number; // index.length, kept by the server for the leaderboard to sort on
   tutorialDone?: boolean;
   pets?: SavedPet[]; // owned pets, at most PETS_MAX
   eggsSeen?: string[]; // pet kinds ever hatched (the NEW! tag)
@@ -82,10 +83,22 @@ export async function connectDb(): Promise<void> {
     // No dbName passed to .db() -- the injected URI already points at this game+channel's database.
     players = client.db().collection<PlayerDoc>("players");
     console.log("[db] connected to MongoDB");
+    void prepareLeaderboards(players);
   } catch (err) {
     console.warn("[db] connect failed -- player progress will not persist:", err);
     client = null;
     players = null;
+  }
+}
+
+// Indexes for the leaderboard sorts, and `discoveries` for saves written before it existed. A
+// failure only slows or thins the boards.
+async function prepareLeaderboards(c: Collection<PlayerDoc>): Promise<void> {
+  try {
+    await c.updateMany({ discoveries: { $exists: false }, index: { $exists: true } }, [{ $set: { discoveries: { $size: "$index" } } }]);
+    await Promise.all([c.createIndex({ money: -1 }), c.createIndex({ rebirths: -1 }), c.createIndex({ discoveries: -1 })]);
+  } catch (err) {
+    console.warn("[db] leaderboard setup failed:", err);
   }
 }
 

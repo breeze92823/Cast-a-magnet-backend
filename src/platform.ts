@@ -4,7 +4,8 @@
 import { apiUrl, GAME_SLUG } from "./bloxity.js";
 import type { PlayerDoc } from "./db.js";
 
-const REPORT_MS = 60_000;
+const REPORT_MS = 20_000; // Boxity asks for scores every 10-30 s
+const KNOBS_MS = 60_000;
 const BATCH = 200;
 // Above these Boxity rejects a stat (it is not clamped), so such a value is left out.
 const STAT_LIMIT = { number: 1e9, currency: 1e12 };
@@ -80,6 +81,7 @@ interface Tracked {
   progress: Progress;
   dirty: boolean;
   badges: Set<string> | null; // null until Boxity said which they have
+  gone: boolean; // left the game
 }
 const players = new Map<string, Tracked>(); // user id -> latest saved progress
 
@@ -103,13 +105,26 @@ const statValues = (p: Progress) => {
   return out;
 };
 
+// A batch Boxity did not take is marked dirty again, so the next round sends it. The answers are
+// logged: they count what was accepted and what was dropped, and why.
 async function report(list: Tracked[]) {
+  for (const t of list) t.dirty = false;
   for (let i = 0; i < list.length; i += BATCH) {
     const batch = list.slice(i, i + BATCH);
-    await call("/v1/games/{id}/stats", { definitions: STATS, players: batch.map((t) => ({ userId: `legion_${t.userId}`, values: statValues(t.progress) })) }, true);
+    let ok = !!(await call("/v1/games/{id}/stats", { definitions: STATS, players: batch.map((t) => ({ userId: `legion_${t.userId}`, values: statValues(t.progress) })) }, true));
     const scores = batch.flatMap((t) => BOARDS.map((b) => ({ board: b.id, userId: `legion_${t.userId}`, score: t.progress[b.id as keyof Progress] })));
-    for (let j = 0; j < scores.length; j += BATCH) await call("/v1/leaderboards/hosted/{id}/report", { boards: BOARDS, scores: scores.slice(j, j + BATCH) });
+    for (let j = 0; j < scores.length; j += BATCH) {
+      if (!(await call("/v1/leaderboards/hosted/{id}/report", { boards: BOARDS, scores: scores.slice(j, j + BATCH) }, true))) ok = false;
+    }
+    if (!ok) for (const t of batch) t.dirty = true;
   }
+}
+
+export async function flushReports() {
+  const dirty = [...players.values()].filter((t) => t.dirty);
+  if (dirty.length) await report(dirty);
+  // Players who left are kept only until their last values are through.
+  for (const t of dirty) if (t.gone && !t.dirty && players.get(t.userId) === t) players.delete(t.userId);
 }
 
 async function award(t: Tracked) {
@@ -124,7 +139,7 @@ async function award(t: Tracked) {
 // A signed-in player's save was read: start tracking, and give badges already reached.
 export async function playerLoaded(userId: string, doc: Partial<PlayerDoc> | null) {
   if (!hosted()) return;
-  const t: Tracked = { userId, progress: progressOf(doc), dirty: !!doc, badges: null };
+  const t: Tracked = { userId, progress: progressOf(doc), dirty: !!doc, badges: null, gone: false };
   players.set(userId, t);
   const res = await call("/v1/game-badges/hosted/{id}/owned", { gameSlug, userIds: [`legion_${userId}`] });
   if (!res) return;
@@ -138,14 +153,16 @@ export function playerSaved(userId: string, patch: Partial<PlayerDoc>) {
   t.progress = progressOf(patch, t.progress);
   t.dirty = true;
   void award(t);
+  // The save sent while closing the tab is stored after the player has already left.
+  if (t.gone) void flushReports();
 }
 
 // The player really left: flush their last values.
 export function playerGone(userId: string) {
   const t = players.get(userId);
   if (!t) return;
-  players.delete(userId);
-  if (t.dirty) void report([t]);
+  t.gone = true;
+  void flushReports();
 }
 
 // --- Events ----------------------------------------------------------------------------
@@ -167,13 +184,13 @@ async function pollKnobs() {
 
 // Declares badges and knobs once, then reports and polls every minute. Call after listen().
 export function installPlatform() {
-  if (!hosted()) return;
+  if (!hosted()) {
+    const missing = ["BLOXITY_REPORT_TOKEN", "BLOXITY_GAME_ID"].filter((k) => !process.env[k]);
+    console.log(`[platform] off (not set: ${missing.join(", ")}). Normal locally; on Boxity hosting the leaderboards, stats and ribbons stay empty without them.`);
+    return;
+  }
   void call("/v1/game-badges/hosted/{id}/declare", { gameSlug, badges: BADGES.map(({ test, ...b }) => b) }, true);
   void call("/v1/game-events/hosted/{id}/declare", { gameSlug, knobs: KNOBS }, true).then(pollKnobs);
-  setInterval(() => {
-    void pollKnobs();
-    const dirty = [...players.values()].filter((t) => t.dirty);
-    for (const t of dirty) t.dirty = false;
-    if (dirty.length) void report(dirty);
-  }, REPORT_MS).unref();
+  setInterval(() => void pollKnobs(), KNOBS_MS).unref();
+  setInterval(() => void flushReports(), REPORT_MS).unref();
 }
