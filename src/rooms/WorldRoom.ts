@@ -1,7 +1,7 @@
 import { Room, Client, CloseCode } from "colyseus";
 import { WorldState, PlayerState } from "./schema/WorldState.js";
 import {
-  DOCK_COUNT, EMOTE_PATTERN, FISHING_STATES, FLOORS_MAX, GUEST_ID_PREFIX, LOOK_MAX_LEN, NAME_MAX, PETS_SYNC_PATTERN, PFP_MAX_LEN, RECONNECT_SECONDS,
+  DOCK_COUNT, EMOTE_PATTERN, FISHING_STATES, FLOORS_MAX, GUEST_ID_PREFIX, LEADERBOARD_REFRESH_MS, LOOK_MAX_LEN, NAME_MAX, PETS_SYNC_PATTERN, PFP_MAX_LEN, RECONNECT_SECONDS,
   ROOM_MAX_CLIENTS, WORLD_LIMIT,
 } from "../constants.js";
 import { verifyReward, verifyToken } from "../bloxity.js";
@@ -10,6 +10,7 @@ import { getPlayers, type PlayerDoc } from "../db.js";
 import { sanitizeProgress } from "../sanitize.js";
 import { claimDaily, dailyFields, dailyView, readDaily, rollDaily, type DailyState } from "../daily.js";
 import { marketAt } from "../market.js";
+import { boards, type LiveEntry } from "../leaderboard.js";
 
 function sanitizeName(raw: unknown): string {
   return typeof raw === "string" ? raw.slice(0, NAME_MAX) : "";
@@ -27,8 +28,8 @@ type Identity = { username?: string; userId?: string; pfp?: string; token?: stri
 
 /**
  * Room every client joins via `client.joinOrCreate("world", { userId, username, pfp, token, look })`. Loads and
- * saves each signed-in player's progress (MongoDB, see db.ts); the stored doc wins over the
- * client's local copy (which carries guests and offline play). The game is client-authoritative: no gameplay
+ * saves each signed-in player's progress (MongoDB, see db.ts): the stored doc is the only save,
+ * the client keeps nothing. The game is client-authoritative: no gameplay
  * rules live here, saves are only bounded (sanitize.ts). Full rooms spill into a fresh one
  * automatically (maxClients).
  */
@@ -51,6 +52,9 @@ export class WorldRoom extends Room<{ state: WorldState }> {
   // sessionId -> counter of identity changes, so a slow token check never overrides a newer one.
   private asked = new Map<string, number>();
   private offKnobs: (() => void) | null = null;
+  // sessionId -> what the leaderboards rank for a signed-in player (leaderboard.ts).
+  private ranked = new Map<string, LiveEntry>();
+  private sentBoards = "";
 
   messages = {
     // Debounced push of the client's whole progress. Upserts, so a first save creates the document.
@@ -61,6 +65,7 @@ export class WorldRoom extends Room<{ state: WorldState }> {
 
       const userId = this.userIds.get(client.sessionId);
       if (!userId) return;
+      this.rank(client.sessionId, userId, p, patch);
       const players = getPlayers();
       if (!players) return; // Mongo unset/unreachable -- degrade silently
       try {
@@ -68,7 +73,7 @@ export class WorldRoom extends Room<{ state: WorldState }> {
           { _id: userId },
           {
             // Display name comes from this connection's own PlayerState, not `msg`.
-            $set: { ...patch, username: p.username || "Player", updatedAt: new Date() },
+            $set: { ...patch, ...(patch.index && { discoveries: patch.index.length }), username: p.username || "Player", updatedAt: new Date() },
             $setOnInsert: { version: 1 },
           },
           { upsert: true },
@@ -156,6 +161,30 @@ export class WorldRoom extends Room<{ state: WorldState }> {
       this.broadcast("market", m);
     }, 1000);
     this.offKnobs = onKnobs((v) => this.broadcast("knobs", v));
+    this.clock.setInterval(() => {
+      this.broadcastBoards();
+    }, LEADERBOARD_REFRESH_MS);
+  }
+
+  private async broadcastBoards() {
+    if (!this.clients.length) return;
+    const next = await boards(this.ranked);
+    const key = JSON.stringify(next);
+    if (key === this.sentBoards) return;
+    this.sentBoards = key;
+    this.broadcast("leaderboard", next);
+  }
+
+  // What this session counts for on the leaderboards, from its save (a partial one keeps the rest).
+  private rank(sessionId: string, userId: string, p: PlayerState, doc: Partial<PlayerDoc> | null) {
+    const prev = this.ranked.get(sessionId);
+    this.ranked.set(sessionId, {
+      userId,
+      name: p.username || "Player",
+      money: doc?.money ?? prev?.money ?? 0,
+      rebirths: doc?.rebirths ?? prev?.rebirths ?? 0,
+      discoveries: doc?.index?.length ?? prev?.discoveries ?? 0,
+    });
   }
 
   onDispose() {
@@ -215,6 +244,7 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     this.identified.delete(client.sessionId);
     this.loaded.delete(client.sessionId);
     this.dailies.delete(client.sessionId);
+    this.ranked.delete(client.sessionId);
     p.signedIn = false;
     client.send("serverError", {});
   }
@@ -257,6 +287,7 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     this.identified.delete(sessionId);
     this.loaded.delete(sessionId);
     this.dailies.delete(sessionId);
+    this.ranked.delete(sessionId);
   }
 
   // Stores a session's Daily Reward state. True when stored, or when there is nowhere to store it
@@ -291,6 +322,7 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     this.identified.add(client.sessionId);
     this.loaded.delete(client.sessionId); // no writes until the new identity's save is read
     this.dailies.delete(client.sessionId); // nor claims
+    this.ranked.delete(client.sessionId);
     p.signedIn = !!userId;
 
     if (userId) {
@@ -343,7 +375,11 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     if (!doc) client.send("noProgress", { serverTime: now });
     else client.send("progress", { ...(sanitizeProgress(doc) ?? {}), serverTime: now });
     client.send("market", marketAt(now));
-    if (userId) void playerLoaded(userId, doc);
+    if (userId) {
+      void playerLoaded(userId, doc);
+      this.rank(client.sessionId, userId, p, doc);
+    }
+    void boards(this.ranked).then((b) => client.send("leaderboard", b));
 
     // Daily Reward: with nowhere to store it (guest / no database) the client keeps its own
     // calendar, otherwise a reload would hand out day 1 again.
