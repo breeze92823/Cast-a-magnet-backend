@@ -13,6 +13,7 @@ export interface PlayerDoc {
   magnets?: string[]; // owned magnet ids (client MAGNETS.list; the free starter is implied)
   magnet?: string; // the equipped magnet (owned, or FREE_MAGNET)
   bag?: SavedCatch[]; // unsold treasure (client Sell shop), at most BAG_MAX
+  displays?: SavedDisplay[]; // treasure on the dock's stands
   rebirths?: number;
   autoRebirth?: boolean;
   index?: string[]; // discoveries, "item|mutation" (client fishing/save.js)
@@ -33,6 +34,7 @@ export interface PlayerDoc {
   autoOpen?: boolean; // the egg / chest AUTO button is unlocked
   autoSell?: { egg: number; chest: number };
   floors?: number; // dock floors built (1 = just the dock)
+  pity?: { rare: number; legend: number }; // bad-luck counters: casts without a Rare (-1 = had one) / a Legendary+
   // HUD windows (client src/ui): gifts, bounties, bought slots, the offline Daily Login fallback.
   giftDay?: number; // UTC day the gift clock belongs to
   potionBag?: Record<string, number>; // potions held, not yet drunk
@@ -58,6 +60,11 @@ export interface SavedCatch {
   value: number;
   mutation: string; // "" or a client MUTATIONS_INFO id
   fav: boolean; // favorites are never sold
+}
+
+// A catch placed on display stand `s`.
+export interface SavedDisplay extends SavedCatch {
+  s: number;
 }
 
 // One owned pet / crew member: its kind (client PET_BY_ID / CREW_BY_ID) and tier (size x variant).
