@@ -1,8 +1,9 @@
 import {
-  CURRENCY_MAX, REBIRTHS_MAX, DISTANCE_MAX, PLAY_SECONDS_MAX, OWNED_MAX, PETS_MAX, PET_TIERS_MAX,
-  PET_SLOTS_MAX, GIFTS_MAX, POTION_KINDS_MAX, POTION_COUNT_MAX, ID_PATTERN,
+  CURRENCY_MAX, REBIRTHS_MAX, PLAY_SECONDS_MAX, INDEX_MAX, INDEX_KEY_PATTERN, OWNED_MAX, PETS_MAX, PET_TIERS_MAX,
+  PET_SLOTS_MAX, GIFTS_MAX, POTION_KINDS_MAX, POTION_COUNT_MAX, ID_PATTERN, FREE_MAGNET, BAG_MAX,
+  SLOTS_BOUGHT_MAX, DAY_INDEX_MAX, LEVEL_MAX, FLOORS_MAX, TOKENS_MAX, POTION_SECONDS_MAX, UPGRADE_IDS, PERK_IDS,
 } from "./constants.js";
-import type { PlayerDoc, SavedPet } from "./db.js";
+import type { PlayerDoc, SavedCatch, SavedPet } from "./db.js";
 
 export function finite(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v);
@@ -18,7 +19,7 @@ function isObject(v: unknown): v is Record<string, unknown> {
 }
 const isId = (v: unknown): v is string => typeof v === "string" && ID_PATTERN.test(v);
 
-// Catalog ids (boats, engines, partners, trails): slug strings, no duplicates, bounded count.
+// Catalog ids (magnets, pet / crew kinds): slug strings, no duplicates, bounded count.
 export function sanitizeIds(raw: unknown, max = OWNED_MAX): string[] {
   if (!Array.isArray(raw)) return [];
   return [...new Set(raw.filter(isId))].slice(0, max);
@@ -51,14 +52,27 @@ function sanitizePotions(raw: unknown): Record<string, number> {
   return out;
 }
 
-// One owned list + its equipped id. The equipped one must be owned ("" = none); when this save
-// doesn't carry the list, trust the id's shape only.
-function ownedPair(raw: Record<string, unknown>, out: Partial<PlayerDoc>, listKey: "boats" | "engines" | "partners" | "trails", idKey: "boat" | "engine" | "partner" | "trail") {
-  if (raw[listKey] !== undefined) out[listKey] = sanitizeIds(raw[listKey]);
-  const id = raw[idKey];
-  const owned = out[listKey];
-  if (id === "") out[idKey] = "";
-  else if (isId(id) && (!owned || owned.includes(id))) out[idKey] = id;
+// Levels for the known ids only: whole numbers 0..LEVEL_MAX.
+function sanitizeLevels(raw: unknown, ids: readonly string[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!isObject(raw)) return out;
+  for (const id of ids) {
+    const n = raw[id];
+    if (finite(n)) out[id] = clampInt(n, LEVEL_MAX);
+  }
+  return out;
+}
+
+// Unsold treasure { id, kg, value, mutation, fav }: slug ids, bounded numbers, at most BAG_MAX
+// (the newest are kept).
+export function sanitizeBag(raw: unknown): SavedCatch[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SavedCatch[] = [];
+  for (const c of raw) {
+    if (!isObject(c) || !isId(c.id) || !finite(c.kg) || !finite(c.value)) continue;
+    out.push({ id: c.id, kg: clampNum(c.kg, CURRENCY_MAX), value: clampNum(c.value, CURRENCY_MAX), mutation: isId(c.mutation) ? c.mutation : "", fav: c.fav === true });
+  }
+  return out.slice(-BAG_MAX);
 }
 
 // The game is client-authoritative -- no server-side gameplay validation. What IS enforced:
@@ -68,32 +82,69 @@ export function sanitizeProgress(raw: unknown): Partial<PlayerDoc> | null {
   if (!isObject(raw)) return null;
   const out: Partial<PlayerDoc> = {};
 
-  if (finite(raw.trophies)) out.trophies = clampNum(raw.trophies, CURRENCY_MAX);
-  if (finite(raw.gems)) out.gems = clampNum(raw.gems, CURRENCY_MAX);
-  if (finite(raw.energy)) out.energy = clampNum(raw.energy, CURRENCY_MAX);
+  if (finite(raw.money)) out.money = clampNum(raw.money, CURRENCY_MAX);
   if (finite(raw.rebirths)) out.rebirths = clampInt(raw.rebirths, REBIRTHS_MAX);
   if (typeof raw.autoRebirth === "boolean") out.autoRebirth = raw.autoRebirth;
-  if (finite(raw.bestDistance)) out.bestDistance = clampNum(raw.bestDistance, DISTANCE_MAX);
-  if (finite(raw.playtime)) out.playtime = clampInt(raw.playtime, PLAY_SECONDS_MAX);
   if (finite(raw.lastSeen)) out.lastSeen = clampInt(raw.lastSeen, Date.now() + 10 * 60 * 1000);
 
-  ownedPair(raw, out, "boats", "boat");
-  ownedPair(raw, out, "engines", "engine");
-  ownedPair(raw, out, "partners", "partner");
-  ownedPair(raw, out, "trails", "trail");
+  // Fishing: the Index of discoveries and whether the tutorial is done (it never un-does).
+  if (Array.isArray(raw.index)) {
+    out.index = [...new Set(raw.index.filter((k): k is string => typeof k === "string" && INDEX_KEY_PATTERN.test(k)))].slice(0, INDEX_MAX);
+  }
+  if (raw.tutorialDone === true) out.tutorialDone = true;
 
-  if (finite(raw.petSlots)) out.petSlots = clampInt(raw.petSlots, PET_SLOTS_MAX, 1);
-  if (finite(raw.petStorage)) out.petStorage = clampInt(raw.petStorage, PETS_MAX, 1);
-  if (raw.pets !== undefined) out.pets = sanitizePets(raw.pets, out.petSlots ?? PET_SLOTS_MAX);
+  // Sell shop: the unsold treasure.
+  if (raw.bag !== undefined) out.bag = sanitizeBag(raw.bag);
+
+  // Magnet shop: owned magnet ids + the equipped one (owned, or the free starter).
+  if (raw.magnets !== undefined) out.magnets = sanitizeIds(raw.magnets);
+  if (isId(raw.magnet) && (raw.magnet === FREE_MAGNET || !out.magnets || out.magnets.includes(raw.magnet))) out.magnet = raw.magnet;
+
+  if (raw.pets !== undefined) out.pets = sanitizePets(raw.pets);
   if (raw.eggsSeen !== undefined) out.eggsSeen = sanitizeIds(raw.eggsSeen);
-  if (raw.world === "" || isId(raw.world)) out.world = raw.world as string;
-  if (raw.worldsUnlocked !== undefined) out.worldsUnlocked = sanitizeIds(raw.worldsUnlocked);
-
   if (finite(raw.giftTime)) out.giftTime = clampInt(raw.giftTime, PLAY_SECONDS_MAX);
   if (raw.giftsClaimed !== undefined) {
     const claimed = Array.isArray(raw.giftsClaimed) ? raw.giftsClaimed.filter((i): i is number => Number.isInteger(i) && i >= 0 && i < GIFTS_MAX) : [];
     out.giftsClaimed = [...new Set(claimed)];
   }
-  if (raw.potions !== undefined) out.potions = sanitizePotions(raw.potions);
+  if (raw.potions !== undefined) {
+    out.potions = sanitizePotions(raw.potions);
+    for (const id of Object.keys(out.potions)) out.potions[id] = Math.min(out.potions[id], POTION_SECONDS_MAX);
+  }
+
+  // Plaza shops: upgrades, Rebirth Shop, crew, Merchant, dock floors.
+  if (raw.upgrades !== undefined) out.upgrades = sanitizeLevels(raw.upgrades, UPGRADE_IDS);
+  if (raw.perks !== undefined) out.perks = sanitizeLevels(raw.perks, PERK_IDS);
+  if (finite(raw.tokens)) out.tokens = clampInt(raw.tokens, TOKENS_MAX);
+  if (raw.crew !== undefined) out.crew = sanitizePets(raw.crew);
+  if (raw.crewSeen !== undefined) out.crewSeen = sanitizeIds(raw.crewSeen);
+  if (isObject(raw.merchant) && finite(raw.merchant.window)) {
+    out.merchant = { window: clampInt(raw.merchant.window, Number.MAX_SAFE_INTEGER), bought: sanitizePotions(raw.merchant.bought) };
+  }
+  if (typeof raw.autoOpen === "boolean") out.autoOpen = raw.autoOpen;
+  if (isObject(raw.autoSell)) {
+    const level = (v: unknown) => (finite(v) ? clampInt(v, LEVEL_MAX) : 0);
+    out.autoSell = { egg: level(raw.autoSell.egg), chest: level(raw.autoSell.chest) };
+  }
+  if (finite(raw.floors)) out.floors = clampInt(raw.floors, FLOORS_MAX, 1);
+
+  // HUD windows: gifts, bounties, bought slots, offline Daily Login fallback.
+  if (finite(raw.giftDay)) out.giftDay = clampInt(raw.giftDay, DAY_INDEX_MAX);
+  if (raw.potionBag !== undefined) out.potionBag = sanitizePotions(raw.potionBag);
+  if (finite(raw.bountyDay)) out.bountyDay = clampInt(raw.bountyDay, DAY_INDEX_MAX);
+  if (raw.bountyProgress !== undefined) {
+    const progress: Record<string, number> = {};
+    if (isObject(raw.bountyProgress)) {
+      for (const [id, n] of Object.entries(raw.bountyProgress).slice(0, OWNED_MAX)) if (isId(id) && finite(n)) progress[id] = clampNum(n, CURRENCY_MAX);
+    }
+    out.bountyProgress = progress;
+  }
+  if (raw.bountyClaimed !== undefined) out.bountyClaimed = sanitizeIds(raw.bountyClaimed);
+  if (finite(raw.petSlotsBought)) out.petSlotsBought = clampInt(raw.petSlotsBought, SLOTS_BOUGHT_MAX);
+  if (finite(raw.crewSlotsBought)) out.crewSlotsBought = clampInt(raw.crewSlotsBought, SLOTS_BOUGHT_MAX);
+  if (isObject(raw.dailyLocal) && finite(raw.dailyLocal.day) && finite(raw.dailyLocal.last)) {
+    const claimed = Array.isArray(raw.dailyLocal.claimed) ? raw.dailyLocal.claimed.filter((i): i is number => Number.isInteger(i) && i >= 0 && i < GIFTS_MAX) : [];
+    out.dailyLocal = { day: clampInt(raw.dailyLocal.day, DAY_INDEX_MAX), last: clampInt(raw.dailyLocal.last, DAY_INDEX_MAX), claimed: [...new Set(claimed)] };
+  }
   return out;
 }

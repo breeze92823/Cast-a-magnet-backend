@@ -1,16 +1,20 @@
 // Keep in step with the client's src/config.js by hand.
-export const ROOM_MAX_CLIENTS = 50;
+// One dock each: the plaza has DOCK_COUNT of them (client DOCKS.count), so a room holds that many.
+export const ROOM_MAX_CLIENTS = 8;
+export const DOCK_COUNT = ROOM_MAX_CLIENTS;
 
 // Longest accepted strings.
 export const NAME_MAX = 64;
-// Profile picture URL (Bloxity `pfp`), relayed so other players can draw it.
+// Profile picture URL (Bloxity `pfp`), kept on the roster.
 export const PFP_MAX_LEN = 512;
-// Presence (presence.ts): the Bloxity avatar JSON relayed for the others to draw, the most pets
-// drawn per player, and the pose bounds (|x|, |y| and z up to `xy` m; z down to -`z` m: a race's
-// track runs far down -Z; speed in m/s).
-export const AVATAR_MAX_LEN = 3000;
-export const PRESENCE_PETS_MAX = 8;
-export const POSE_BOUNDS = { xy: 5000, z: 1e8, speed: 2000 };
+
+// Remote players: the Bloxity look { k: outfit key, e: equipped ids, p: proportions } as JSON, the
+// equipped pets "kind:tier,..", the client's world (m) and its fishing states (client fishing.js).
+export const LOOK_MAX_LEN = 3000;
+export const PETS_SYNC_PATTERN = /^[A-Za-z0-9_:,-]{0,256}$/;
+export const EMOTE_PATTERN = /^[A-Za-z0-9_-]{0,64}$/;
+export const WORLD_LIMIT = 500;
+export const FISHING_STATES = ["free", "ready", "charging", "casting", "diving", "hooked", "reeling", "reveal", "lost"];
 
 // Colyseus drops the whole connection for a WebSocket message above this (default 4 KB).
 export const MAX_PAYLOAD_BYTES = 128 * 1024;
@@ -19,14 +23,16 @@ export const MAX_PAYLOAD_BYTES = 128 * 1024;
 export const RECONNECT_SECONDS = 20;
 
 // Upper bounds for saved values, so a forged payload cannot store a bogus number. Generous
-// ceilings, not game rules: the dearest engine costs ~3.6e28 Wins (client ENGINE gems).
-export const CURRENCY_MAX = 1e33; // trophies (Wins), gems, lightning (energy)
+// ceilings, not game rules: the dearest magnet costs ~7.6e19 (client MAGNETS).
+export const CURRENCY_MAX = 1e33; // money ($)
 export const REBIRTHS_MAX = 1e9;
-export const DISTANCE_MAX = 1e15; // personal best race distance, studs
 export const PLAY_SECONDS_MAX = 31_536_000; // ~1 year
 
-// Owned catalog ids (client BOATS.list ~20, ENGINE ~34, PARTNER ~20, TRAILS ~29), with slack.
+// Owned catalog ids (client magnets 38, pet / crew kinds), with slack.
 export const OWNED_MAX = 256;
+// Index of discoveries: one "item|mutation" key each (client items x mutations), with slack.
+export const INDEX_MAX = 1024;
+export const INDEX_KEY_PATTERN = /^[A-Za-z0-9_-]{1,32}\|[A-Za-z0-9_-]{0,32}$/;
 // Pets (client PETS): at most PETS_MAX owned, PET_TIERS_MAX craft tiers, slots / storage the
 // counters can grow to.
 export const PETS_MAX = 1000;
@@ -39,33 +45,33 @@ export const POTION_COUNT_MAX = 1e9;
 // Daily Reward (client DAILY.days): days in one calendar cycle.
 export const DAILY_DAYS = 7;
 
-// Spin wheel (client SPIN in config.js; spin.ts): one free spin every SPIN_EVERY_MS, stored up
-// to SPIN_CAP; a new player starts with SPIN_START. SPINS_MAX bounds a saved count.
-export const SPIN_EVERY_MS = 15 * 60 * 1000;
-export const SPIN_CAP = 5;
-export const SPIN_START = 1;
-export const SPINS_MAX = 1e6;
-// The wedges' prizes and odds (weights in %). Ids match the client's SPIN.wedges; the client
-// decides what each prize is, the server only which one is won.
-export const SPIN_WEDGES = [
-  { id: "doubleWins", weight: 35 },
-  { id: "wins50", weight: 25 },
-  { id: "luck", weight: 35 },
-  { id: "wins250", weight: 4.9 },
-  { id: "hugePet", weight: 0.1 },
-] as const;
-
-// Leaderboards (leaderboard.ts; client plaza.js boards): the saved doc fields ranked (Rebirth,
-// Wins, Power, Playtime), rows per board and how often the lists are re-read and re-sent.
-export const LEADERBOARD_STATS = ["rebirths", "trophies", "energy", "playtime"] as const;
-export type LeaderboardStat = (typeof LEADERBOARD_STATS)[number];
-export const LEADERBOARD_SIZE = 10;
-export const LEADERBOARD_EVERY_MS = 60 * 1000;
-
-// Ids from the client's catalogs (boats, engines incl. `ladder-N`, partners, trails, pet kinds,
-// potions): camelCase slugs, so nothing odd is stored.
+// Ids from the client's catalogs (magnets, pets, crew, treasure, potions): slugs, so nothing odd is
+// stored.
 export const ID_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
 
 // The client's per-browser fallback id for players who are not signed in to Bloxity.
 // Guests are never persisted.
 export const GUEST_ID_PREFIX = "guest-";
+
+// Magnet shop (client MAGNETS.list in config.js, 38 magnets): the free starter is owned by
+// everyone without being listed, so it may be equipped without appearing in `magnets`.
+export const FREE_MAGNET = "rusty";
+
+// Sell shop (client SELL in config.js): most unsold treasure a save keeps, and the market
+// multiplier on sales (market.ts), which changes every MARKET_PERIOD_MS.
+export const BAG_MAX = 500;
+
+// Plaza shops (client config.js UPGRADES, PERKS, SUMMON, MERCHANT, DOCKS.floors): ceilings on
+// upgrade / perk levels, dock floors, Rebirth Tokens, a potion's remaining seconds and restock ids.
+export const LEVEL_MAX = 64;
+// HUD windows (client src/ui): extra pet / crew slots bought, and UTC day indexes.
+export const SLOTS_BOUGHT_MAX = 5;
+export const DAY_INDEX_MAX = 1e6;
+export const FLOORS_MAX = 16;
+export const TOKENS_MAX = 1e9;
+export const POTION_SECONDS_MAX = 24 * 3600;
+export const UPGRADE_IDS = ["luck", "rope", "reel"] as const;
+export const PERK_IDS = ["walk", "fish", "mutation", "payout", "offline", "auto"] as const;
+export const MARKET_PERIOD_MS = 30 * 1000;
+export const MARKET_MIN = 0.5;
+export const MARKET_MAX = 1.5;
