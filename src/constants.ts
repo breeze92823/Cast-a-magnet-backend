@@ -23,7 +23,7 @@ export const MAX_PAYLOAD_BYTES = 128 * 1024;
 export const RECONNECT_SECONDS = 20;
 
 // Upper bounds for saved values, so a forged payload cannot store a bogus number. Generous
-// ceilings, not game rules: the dearest magnet costs ~7.6e19 (client MAGNETS).
+// ceilings, not game rules: the dearest magnet costs ~8.8e15 (client MAGNETS).
 export const CURRENCY_MAX = 1e33; // money ($)
 export const REBIRTHS_MAX = 1e9;
 export const PLAY_SECONDS_MAX = 31_536_000; // ~1 year
@@ -68,6 +68,11 @@ export const LEVEL_MAX = 64;
 export const SLOTS_BOUGHT_MAX = 5;
 export const DAY_INDEX_MAX = 1e6;
 export const FLOORS_MAX = 16;
+// Treasure on the dock's display stands (client progression.js): 8 stands a floor.
+export const DISPLAY_MAX = FLOORS_MAX * 8;
+// The roster's "stand:item:mutation,.." string.
+export const STANDS_SYNC_PATTERN = /^[A-Za-z0-9_:,-]{0,2048}$/;
+export const PITY_MAX = 1e9; // bad-luck cast counters (client FISHING.pity)
 export const TOKENS_MAX = 1e9;
 export const POTION_SECONDS_MAX = 24 * 3600;
 export const UPGRADE_IDS = ["luck", "rope", "reel"] as const;

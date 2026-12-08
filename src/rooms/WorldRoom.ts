@@ -2,7 +2,7 @@ import { Room, Client, CloseCode } from "colyseus";
 import { WorldState, PlayerState } from "./schema/WorldState.js";
 import {
   DOCK_COUNT, EMOTE_PATTERN, FISHING_STATES, FLOORS_MAX, GUEST_ID_PREFIX, LEADERBOARD_REFRESH_MS, LOOK_MAX_LEN, NAME_MAX, PETS_SYNC_PATTERN, PFP_MAX_LEN, RECONNECT_SECONDS,
-  ROOM_MAX_CLIENTS, WORLD_LIMIT,
+  ROOM_MAX_CLIENTS, STANDS_SYNC_PATTERN, WORLD_LIMIT,
 } from "../constants.js";
 import { verifyReward, verifyToken } from "../bloxity.js";
 import { liveKnobs, onKnobs, playerGone, playerLoaded, playerSaved } from "../platform.js";
@@ -128,13 +128,14 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     },
     // Bloxity look ("" = default), equipped pets, and what stands on their dock; sent on join and
     // on every change.
-    look: (client: Client, msg: { look?: unknown; pets?: unknown; crew?: unknown; floors?: unknown }) => {
+    look: (client: Client, msg: { look?: unknown; pets?: unknown; crew?: unknown; floors?: unknown; stands?: unknown }) => {
       const p = this.state.players.get(client.sessionId);
       if (!p) return;
       const look = sanitizeLook(msg?.look);
       if (look !== null) p.look = look;
       if (typeof msg?.pets === "string" && PETS_SYNC_PATTERN.test(msg.pets)) p.pets = msg.pets;
       if (typeof msg?.crew === "string" && PETS_SYNC_PATTERN.test(msg.crew)) p.crew = msg.crew;
+      if (typeof msg?.stands === "string" && STANDS_SYNC_PATTERN.test(msg.stands)) p.stands = msg.stands;
       if (finite(msg?.floors)) p.floors = Math.min(FLOORS_MAX, Math.max(1, Math.floor(msg.floors)));
     },
     // Boxity only tells the picker; everyone else plays it from here ("" = stop).

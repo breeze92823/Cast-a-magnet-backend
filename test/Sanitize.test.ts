@@ -104,3 +104,12 @@ describe("sanitizeProgress", () => {
     assert.deepStrictEqual(out.dailyLocal, { day: 2, last: 20800, claimed: [0, 1] });
   });
 });
+
+import { sanitizeDisplays } from "../src/sanitize.js";
+
+describe("sanitizeDisplays", () => {
+  it("keeps one valid treasure per stand", () => {
+    const d = { s: 2, id: "tin_cup", kg: 0.2, value: 6, mutation: "", fav: false };
+    assert.deepStrictEqual(sanitizeDisplays([d, { ...d, value: 7 }, { ...d, s: -1 }, { ...d, s: 999 }, null]), [{ ...d, value: 7 }]);
+  });
+});

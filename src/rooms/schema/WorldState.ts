@@ -24,6 +24,7 @@ export const PlayerState = schema(
     dock: t.uint8().default(0),
     floors: t.uint8().default(1),
     crew: t.string().default(""), // "kind:tier,.."
+    stands: t.string().default(""), // displayed treasure, "stand:item:mutation,.."
     emote: t.string().default(""), // Boxity emote id ("" = none)
     emoteAt: t.float64().default(0), // server clock, ms
   },

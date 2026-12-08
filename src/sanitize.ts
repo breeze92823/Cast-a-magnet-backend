@@ -1,9 +1,9 @@
 import {
   CURRENCY_MAX, REBIRTHS_MAX, PLAY_SECONDS_MAX, INDEX_MAX, INDEX_KEY_PATTERN, OWNED_MAX, PETS_MAX, PET_TIERS_MAX,
   PET_SLOTS_MAX, GIFTS_MAX, POTION_KINDS_MAX, POTION_COUNT_MAX, ID_PATTERN, FREE_MAGNET, BAG_MAX,
-  SLOTS_BOUGHT_MAX, DAY_INDEX_MAX, LEVEL_MAX, FLOORS_MAX, TOKENS_MAX, POTION_SECONDS_MAX, UPGRADE_IDS, PERK_IDS,
+  SLOTS_BOUGHT_MAX, DAY_INDEX_MAX, LEVEL_MAX, FLOORS_MAX, PITY_MAX, TOKENS_MAX, POTION_SECONDS_MAX, UPGRADE_IDS, PERK_IDS, DISPLAY_MAX,
 } from "./constants.js";
-import type { PlayerDoc, SavedCatch, SavedPet } from "./db.js";
+import type { PlayerDoc, SavedCatch, SavedDisplay, SavedPet } from "./db.js";
 
 export function finite(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v);
@@ -75,6 +75,18 @@ export function sanitizeBag(raw: unknown): SavedCatch[] {
   return out.slice(-BAG_MAX);
 }
 
+// Displayed treasure { s, id, kg, value, mutation, fav }: one per stand.
+export function sanitizeDisplays(raw: unknown): SavedDisplay[] {
+  if (!Array.isArray(raw)) return [];
+  const out = new Map<number, SavedDisplay>();
+  for (const d of raw) {
+    if (!isObject(d) || !Number.isInteger(d.s) || (d.s as number) < 0 || (d.s as number) >= DISPLAY_MAX) continue;
+    const [c] = sanitizeBag([d]);
+    if (c) out.set(d.s as number, { s: d.s as number, ...c });
+  }
+  return [...out.values()];
+}
+
 // The game is client-authoritative -- no server-side gameplay validation. What IS enforced:
 // shape and bounds, so a malformed payload can never corrupt this player's own Mongo document.
 // A forged number can only ever affect the sender's own save.
@@ -95,6 +107,8 @@ export function sanitizeProgress(raw: unknown): Partial<PlayerDoc> | null {
 
   // Sell shop: the unsold treasure.
   if (raw.bag !== undefined) out.bag = sanitizeBag(raw.bag);
+
+  if (raw.displays !== undefined) out.displays = sanitizeDisplays(raw.displays);
 
   // Magnet shop: owned magnet ids + the equipped one (owned, or the free starter).
   if (raw.magnets !== undefined) out.magnets = sanitizeIds(raw.magnets);
@@ -127,6 +141,9 @@ export function sanitizeProgress(raw: unknown): Partial<PlayerDoc> | null {
     out.autoSell = { egg: level(raw.autoSell.egg), chest: level(raw.autoSell.chest) };
   }
   if (finite(raw.floors)) out.floors = clampInt(raw.floors, FLOORS_MAX, 1);
+  if (isObject(raw.pity) && finite(raw.pity.rare) && finite(raw.pity.legend)) {
+    out.pity = { rare: clampInt(raw.pity.rare, PITY_MAX, -1), legend: clampInt(raw.pity.legend, PITY_MAX) };
+  }
 
   // HUD windows: gifts, bounties, bought slots, offline Daily Login fallback.
   if (finite(raw.giftDay)) out.giftDay = clampInt(raw.giftDay, DAY_INDEX_MAX);
