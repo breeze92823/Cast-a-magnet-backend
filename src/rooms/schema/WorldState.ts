@@ -6,22 +6,26 @@ export const PlayerState = schema(
   {
     username: t.string().default(""), // client-reported Bloxity displayName/username, not validated
     signedIn: t.boolean().default(false), // has a Bloxity id: only signed-in players are saved
-    pfp: t.string().default(""), // Bloxity profile picture URL ("" = none), for the others' racer heads
-    racing: t.boolean().default(false), // in a race right now (`race` message)
-    distance: t.float64().default(0), // this race's distance so far, studs
-    // Presence (presence.ts, `pose` / `loadout` / `setAvatar`): what the others draw in the world.
-    x: t.float64().default(0), // feet position in track coordinates (z minus the race scroll)
-    y: t.float64().default(0),
-    z: t.float64().default(0),
-    yaw: t.float32().default(0), // heading, rad (PI = facing the gate)
-    speed: t.float32().default(0), // m/s, for flames and dead reckoning
-    boat: t.string().default(""), // equipped catalog ids (client config.js), "" = none / default
-    engine: t.string().default(""),
-    trail: t.string().default(""),
-    partner: t.string().default(""),
-    pets: t.string().default(""), // equipped pets "kind:tier,kind:tier"
-    world: t.string().default(""), // the world the player is in (client WORLDS id), "" = the start world
-    avatar: t.string().default(""), // Bloxity look JSON { equipped, proportions, skin }, "" = default
+    pfp: t.string().default(""), // Bloxity profile picture URL ("" = none)
+    // Boxity account id from the verified token ("" = none): chat bubbles find the speaker by it.
+    bid: t.string().default(""),
+    // What the other clients draw (client src/remotePlayers.js).
+    x: t.float32().default(0),
+    y: t.float32().default(0),
+    z: t.float32().default(-25),
+    yaw: t.float32().default(0),
+    speed: t.float32().default(0), // m/s on the ground
+    grounded: t.boolean().default(true),
+    placed: t.boolean().default(false), // a first pose arrived: draw them
+    fishing: t.string().default("free"), // the fishing state (pose, magnet / rod)
+    look: t.string().default(""), // Bloxity avatar JSON, relayed as is
+    pets: t.string().default(""),
+    // Their own dock (0..7, given on join), the floors built on it and the crew on its stands.
+    dock: t.uint8().default(0),
+    floors: t.uint8().default(1),
+    crew: t.string().default(""), // "kind:tier,.."
+    emote: t.string().default(""), // Boxity emote id ("" = none)
+    emoteAt: t.float64().default(0), // server clock, ms
   },
   "PlayerState",
 );

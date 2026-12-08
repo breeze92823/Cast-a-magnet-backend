@@ -70,26 +70,29 @@ describe("daily reward room", () => {
     assert.deepStrictEqual((fake.docs.get("d1") as any).dailyClaimed, [0, 1]);
 
     // saveProgress can't touch the server-owned fields.
-    c.send("saveProgress", { trophies: 1, dailyDay: 7, dailyClaimed: [] });
+    c.send("saveProgress", { money: 1, dailyDay: 7, dailyClaimed: [] });
     await sleep(150);
     assert.strictEqual((fake.docs.get("d1") as any).dailyDay, 2);
     assert.deepStrictEqual((fake.docs.get("d1") as any).dailyClaimed, [0, 1]);
   });
 
-  it("gives a guest a session-only calendar", async () => {
+  it("leaves a guest's calendar to the client", async () => {
     const fake = fakePlayers();
-    __setPlayersForTest(fake);
-    fake.release();
+    __setPlayersForTest(fake); // never released: the pending account's read stays in flight
     const room = await colyseus.createRoom<WorldState>("world", {});
-    const c = await colyseus.connectTo(room, { userId: "guest-q" });
+    // Joins as a guest, then re-identifies as one once the handlers are listening.
+    const c = await colyseus.connectTo(room, { userId: "u-pending" });
+    let daily: any = null;
     let result: any = null;
     c.onMessage("noProgress", () => {});
-    c.onMessage("daily", () => {});
+    c.onMessage("daily", (m: any) => (daily = m));
     c.onMessage("dailyResult", (m: any) => (result = m));
+    c.send("identify", { userId: "guest-q" });
     await sleep(150);
+    assert.deepStrictEqual(daily, { local: true });
     c.send("claimDaily", { day: 0 });
     await sleep(150);
-    assert.strictEqual(result?.ok, true);
+    assert.strictEqual(result?.ok, false);
     assert.strictEqual(fake.docs.size, 0, "a guest is never written");
   });
 });
